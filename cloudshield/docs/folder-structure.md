@@ -12,6 +12,11 @@
 ## backend
 - app/main.py: FastAPI bootstrap.
 - app/api: API routes and versioning.
+- app/auth: JWT creation/validation and authentication helpers.
+- app/middleware: request context and JWT route protection.
+- app/repositories: Mongo repositories for users, auth tokens, audit events, and domain records.
+- app/services: auth, token, password, health, reporting, and scanner services.
+- app/schemas: Pydantic API contracts.
 - app/core: settings, DI, logging, shared concerns.
 - app/domain: enterprise domain model and interfaces.
 - app/application: use-case and orchestration layer.

@@ -29,5 +29,13 @@ class JWTMiddleware(BaseHTTPMiddleware):
         except TokenError:
             return JSONResponse(status_code=401, content={"detail": "Invalid token"})
 
-        request.state.user = {"subject": payload.sub, "role": payload.role}
+        if payload.token_type != "access":
+            return JSONResponse(status_code=401, content={"detail": "Invalid token type"})
+
+        request.state.user = {
+            "user_id": payload.sub,
+            "email": payload.email,
+            "role": payload.role,
+            "token_type": payload.token_type,
+        }
         return await call_next(request)

@@ -21,6 +21,9 @@ class Settings(BaseSettings):
     jwt_secret: str = Field(default="change_me", alias="JWT_SECRET")
     jwt_algorithm: str = Field(default="HS256", alias="JWT_ALGORITHM")
     jwt_access_token_expire_minutes: int = Field(default=30, alias="JWT_ACCESS_TOKEN_EXPIRE_MINUTES")
+    jwt_refresh_token_expire_days: int = Field(default=30, alias="JWT_REFRESH_TOKEN_EXPIRE_DAYS")
+    password_reset_token_expire_hours: int = Field(default=2, alias="PASSWORD_RESET_TOKEN_EXPIRE_HOURS")
+    email_verification_token_expire_hours: int = Field(default=24, alias="EMAIL_VERIFICATION_TOKEN_EXPIRE_HOURS")
 
     mongo_uri: str = Field(default="mongodb://mongo:27017/cloudshield", alias="MONGO_URI")
     redis_url: str = Field(default="redis://redis:6379/0", alias="REDIS_URL")
