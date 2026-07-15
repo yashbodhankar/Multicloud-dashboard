@@ -15,6 +15,7 @@
 - app/auth: JWT creation/validation and authentication helpers.
 - app/middleware: request context and JWT route protection.
 - app/repositories: Mongo repositories for users, auth tokens, audit events, and domain records.
+- app/scanners: scanner base class, manager, queue, retry, normalization, progress, and health framework.
 - app/services: auth, token, password, health, reporting, and scanner services.
 - app/schemas: Pydantic API contracts.
 - app/core: settings, DI, logging, shared concerns.
