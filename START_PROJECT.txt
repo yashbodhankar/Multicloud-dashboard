@@ -1,0 +1,89 @@
+How to Start the CloudShield Project
+====================================
+
+1. Open a terminal in the project folder:
+
+   D:\Multicloud dashboard
+
+2. Make sure Docker Desktop is installed and running.
+
+3. Create the environment file.
+
+   If .env does not exist, copy the example file:
+
+   Windows PowerShell:
+   Copy-Item .env.example .env
+
+   Git Bash / Linux / macOS:
+   cp .env.example .env
+
+4. Start the full project with Docker Compose:
+
+   docker compose up --build
+
+5. Wait until the containers finish building and start running.
+
+6. Open the project in your browser:
+
+   Frontend:
+   http://localhost:3000
+
+   Backend API:
+   http://localhost:8000/api/v1
+
+   Backend API docs:
+   http://localhost:8000/docs
+
+   Grafana:
+   http://localhost:3001
+
+   Prometheus:
+   http://localhost:9090
+
+7. Optional: load demo fixture data after the services are running.
+
+   Windows PowerShell:
+   .\scripts\seed_demo_data.ps1
+
+   Git Bash / Linux / macOS:
+   ./scripts/seed_demo_data.sh
+
+   This adds demo AWS and Google Cloud accounts, findings, scan history, and
+   an admin profile for the dashboard.
+
+8. To stop the project, press Ctrl + C in the terminal.
+
+   Then run this command if you want to fully stop the containers:
+
+   docker compose down
+
+Useful Commands
+===============
+
+Start project:
+docker compose up --build
+
+Start project in background:
+docker compose up --build -d
+
+Stop project:
+docker compose down
+
+View running containers:
+docker compose ps
+
+View logs:
+docker compose logs -f
+
+Run backend tests:
+pytest backend/tests/unit
+
+Seed demo dashboard data:
+.\scripts\seed_demo_data.ps1
+
+Notes
+=====
+
+- Do not commit real passwords, API keys, or cloud credentials.
+- Keep .env private.
+- If a port is already in use, stop the other application using that port or change the port in docker-compose.yml.

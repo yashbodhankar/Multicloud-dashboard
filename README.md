@@ -35,6 +35,9 @@ CloudShield is an enterprise-grade security and compliance platform for multi-cl
    - Frontend: http://localhost:3000
    - Grafana: http://localhost:3001
    - Prometheus: http://localhost:9090
+4. Optional demo data:
+   - Windows: `.\scripts\seed_demo_data.ps1`
+   - Bash: `./scripts/seed_demo_data.sh`
 
 ## Security Notes
 - Do not commit real credentials.
