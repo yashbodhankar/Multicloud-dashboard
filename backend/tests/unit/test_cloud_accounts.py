@@ -12,6 +12,7 @@ def test_validation_status_requires_supported_credential():
         name="Prod",
         account_id="123456789012",
         access_key_id="AKIA1234567890ABCD",
+        secret_access_key="secret",
     )
     incomplete_payload = CloudAccountCreateRequest(
         name="Prod",
@@ -29,6 +30,7 @@ def test_validation_status_accepts_gcp_project_or_api_key():
         account_id="billing-001",
         project_id="cloudshield-prod",
         auth_type="api_key",
+        service_account_json='{"type":"service_account"}',
     )
 
     assert _validation_status(gcp_payload) == "ready"

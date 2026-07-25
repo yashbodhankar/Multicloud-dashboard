@@ -1,11 +1,9 @@
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.api.deps import CurrentUser, require_roles
-from app.api.v1.endpoints.auth import DEMO_USERS
 from app.api.v1.endpoints.user_helpers import (
-    demo_profile,
     mask_secret,
     normalize_clouds,
     normalize_subscription_plan,
@@ -16,6 +14,7 @@ from app.application.dto.user_dto import (
     UserProfileResponse,
     UserProfileUpdateRequest,
 )
+from app.core.security import encrypt_secret
 from app.infrastructure.db.mongo import get_database
 
 router = APIRouter()
@@ -27,10 +26,7 @@ async def _get_or_create_user_doc(user: CurrentUser) -> dict:
     if doc is not None:
         return doc
 
-    demo_role = DEMO_USERS.get(user.user_id, {}).get("role", user.role)
-    doc = demo_profile(user.user_id, demo_role)
-    await users.insert_one(doc)
-    return doc
+    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User profile not found")
 
 
 @router.get("/me", response_model=UserProfileResponse)
@@ -56,6 +52,7 @@ async def update_profile(
         update["preferences.preferred_clouds"] = normalize_clouds(payload.preferred_clouds)
     if payload.cloud_api_key is not None and payload.cloud_api_key.strip():
         update["preferences.cloud_api_key_masked"] = mask_secret(payload.cloud_api_key)
+        update["preferences.cloud_api_key_encrypted"] = encrypt_secret(payload.cloud_api_key)
 
     users = get_database()["users"]
     await users.update_one({"username": user.user_id}, {"$set": update})

@@ -1,52 +1,62 @@
 # CloudShield - Multi-Cloud Security & Compliance Dashboard
 
-CloudShield is an enterprise-grade security and compliance platform for multi-cloud environments. This repository contains a production-ready baseline architecture with modular backend services, a typed frontend, asynchronous job processing, observability, and secure-by-default runtime patterns.
+CloudShield is a local multi-cloud security dashboard for managing users, cloud preferences, AWS and Google Cloud account connections, security findings, scans, compliance summaries, reports, and subscriptions.
 
-## Tech Stack
-- Backend: FastAPI (Python, async)
-- Frontend: React + TypeScript + Tailwind CSS + Vite
-- Database: MongoDB
-- Cache/Queue: Redis
-- Background Jobs: Celery
-- Reverse Proxy: Nginx
-- Monitoring: Prometheus + Grafana
-- Auth: JWT + RBAC
-- Cloud SDK: boto3
-- Scanners: AWS Security Hub, S3 scanner, TruffleHog, OWASP ZAP (adapter stubs included)
+The active application is the root project:
+- Backend: `backend/`
+- Frontend: `frontend/`
+- Infrastructure: `infra/`
+- Docker Compose: `docker-compose.yml`
 
-## Architecture Summary
-- Clean Architecture with clear boundaries:
-  - `domain`: entities, repository interfaces, service interfaces
-  - `application`: DTOs and use-cases
-  - `infrastructure`: DB clients, repository implementations, external integrations, async tasks
-  - `api`: FastAPI routing and HTTP contracts
-- SOLID principles via dependency inversion and interface-driven design.
-- Repository pattern for persistence isolation.
-- Async-first FastAPI and Motor Mongo client.
+The nested `cloudshield/` folder is a separate scaffold and is not the app started by the root Docker Compose file.
+
+## Features
+- Create a new workspace user or sign in with a registered user.
+- Save cloud preferences and masked API keys.
+- Connect AWS and Google Cloud accounts.
+- Sync cloud inventory into the dashboard.
+- Trigger scan runs without generating synthetic findings.
+- View and update security findings.
+- Review compliance mappings and export reports.
+- Manage subscription plan, seats, and billing cycle.
+- Run with MongoDB, Redis, Celery, Nginx, Prometheus, and Grafana.
 
 ## Quick Start
-1. Copy environment template:
-   - `cp .env.example .env` (or manually create `.env` on Windows)
-2. Start services:
-   - `docker compose up --build`
-3. Endpoints:
-   - API: http://localhost:8000/api/v1
-   - API docs: http://localhost:8000/docs
+1. Make sure Docker Desktop is running.
+2. Create `.env` if it does not exist:
+   ```powershell
+   Copy-Item .env.example .env
+   ```
+3. Start or rebuild the full stack:
+   ```powershell
+   docker compose up --build -d
+   ```
+4. Open:
    - Frontend: http://localhost:3000
+   - API docs: http://localhost:8000/docs
+   - API base: http://localhost:8000/api/v1
    - Grafana: http://localhost:3001
    - Prometheus: http://localhost:9090
-4. Optional demo data:
-   - Windows: `.\scripts\seed_demo_data.ps1`
-   - Bash: `./scripts/seed_demo_data.sh`
+
+## Common Commands
+```powershell
+docker compose ps
+docker compose logs -f api
+docker compose logs -f frontend
+docker compose down
+pytest backend/tests/unit
+cd frontend; npm run build
+```
+
+## Documentation
+- Startup guide: `START_PROJECT.txt`
+- Architecture: `docs/architecture.md`
+- Database design: `docs/database_design.md`
+- API reference: `docs/api_reference.md`
+- Development guide: `docs/development.md`
 
 ## Security Notes
-- Do not commit real credentials.
-- Use secrets manager in production (AWS Secrets Manager/Vault).
-- Rotate JWT secrets and enforce short-lived access tokens.
-- Scanner adapters are intentionally structured for extension with hardened runtime controls.
-
-## Tests
-- Backend unit tests: `pytest backend/tests/unit`
-
-## Project Structure
-See `docs/architecture.md` and `docs/database_design.md`.
+- Do not commit credentials, passwords, API keys, service-account JSON, or cloud secrets.
+- Cloud account sync uses real provider credentials and fails if the provider API cannot be reached.
+- Replace local auth with enterprise OIDC/SAML before production use.
+- Use a proper secrets manager in production.

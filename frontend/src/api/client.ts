@@ -19,7 +19,25 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
   if (!response.ok) {
     const text = await response.text();
-    throw new Error(text || `Request failed with ${response.status}`);
+    let message = text || `Request failed with ${response.status}`;
+    try {
+      const parsed = JSON.parse(text) as { detail?: unknown };
+      if (typeof parsed.detail === "string") {
+        message = parsed.detail;
+      } else if (Array.isArray(parsed.detail)) {
+        message = parsed.detail
+          .map((item) => {
+            if (typeof item === "object" && item && "msg" in item) {
+              return String((item as { msg: unknown }).msg);
+            }
+            return String(item);
+          })
+          .join(", ");
+      }
+    } catch {
+      // Keep the raw response text when the API did not return JSON.
+    }
+    throw new Error(message);
   }
 
   if (response.status === 204) {

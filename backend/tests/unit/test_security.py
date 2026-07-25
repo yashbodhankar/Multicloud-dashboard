@@ -1,6 +1,14 @@
 import pytest
 
-from app.core.security import create_access_token, decode_token, hash_password, verify_password
+from app.core.security import (
+    create_access_token,
+    decode_token,
+    decrypt_secret,
+    encrypt_secret,
+    hash_password,
+    validate_password_strength,
+    verify_password,
+)
 
 
 @pytest.mark.asyncio
@@ -16,3 +24,19 @@ def test_password_hash_verification():
 
     assert verify_password("correct-horse", password_hash) is True
     assert verify_password("wrong", password_hash) is False
+
+
+def test_password_strength_rejects_weak_values():
+    with pytest.raises(ValueError):
+        validate_password_strength("short")
+    with pytest.raises(ValueError):
+        validate_password_strength("lowercase1")
+    with pytest.raises(ValueError):
+        validate_password_strength("NoNumbers")
+
+
+def test_secret_encryption_roundtrip_does_not_store_plaintext():
+    encrypted = encrypt_secret("secret-value")
+
+    assert encrypted != "secret-value"
+    assert decrypt_secret(encrypted) == "secret-value"

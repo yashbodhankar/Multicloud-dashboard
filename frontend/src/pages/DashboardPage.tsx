@@ -32,14 +32,15 @@ import type {
 } from "../types/api";
 
 const defaultAccountForm: CloudAccountCreate = {
-  name: "AWS Production",
+  name: "",
   provider: "aws",
-  account_id: "123456789012",
+  account_id: "",
   auth_type: "access_key",
-  region: "us-east-1",
+  region: "",
   access_key_id: "",
   secret_access_key: "",
   api_key: "",
+  service_account_json: "",
   role_arn: "",
   project_id: "",
 };
@@ -51,7 +52,11 @@ const defaultProfileForm: UserProfileUpdate = {
   cloud_api_key: "",
 };
 
-export default function DashboardPage() {
+interface DashboardPageProps {
+  role: string;
+}
+
+export default function DashboardPage({ role }: DashboardPageProps) {
   const [findings, setFindings] = useState<Finding[]>([]);
   const [summary, setSummary] = useState<RiskSummary | null>(null);
   const [accounts, setAccounts] = useState<CloudAccount[]>([]);
@@ -66,9 +71,14 @@ export default function DashboardPage() {
   });
   const [accountForm, setAccountForm] = useState<CloudAccountCreate>(defaultAccountForm);
   const [scanType, setScanType] = useState("aws_security_hub");
-  const [target, setTarget] = useState("default-target");
+  const [target, setTarget] = useState("");
   const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
   const [isLoading, setIsLoading] = useState(true);
+  const [pendingAction, setPendingAction] = useState<string | null>(null);
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
+  const canManage = role === "admin" || role === "analyst";
+  const canDeleteAccounts = role === "admin";
 
   const totals = useMemo(() => {
     const resources = accounts.reduce(
@@ -80,85 +90,182 @@ export default function DashboardPage() {
     return { resources, cost };
   }, [accounts]);
 
-  async function loadDashboard() {
-    const [rows, nextSummary, nextAccounts, nextHistory, nextCompliance, nextProfile] =
-      await Promise.all([
-        fetchFindings(50),
-        fetchRiskSummary(),
-        fetchCloudAccounts(),
-        fetchScanHistory(),
-        fetchComplianceSummary(),
-        fetchUserProfile(),
-      ]);
+  async function loadDashboard(syncForms = false) {
+    const [rows, nextSummary, nextAccounts, nextHistory, nextCompliance] = await Promise.all([
+      fetchFindings(50),
+      fetchRiskSummary(),
+      fetchCloudAccounts(),
+      fetchScanHistory(),
+      fetchComplianceSummary(),
+    ]);
     setFindings(rows);
     setSummary(nextSummary);
     setAccounts(nextAccounts);
     setScanHistory(nextHistory);
     setCompliance(nextCompliance);
-    setProfile(nextProfile);
-    setProfileForm({
-      email: nextProfile.email,
-      full_name: nextProfile.full_name,
-      preferred_clouds: nextProfile.preferences.preferred_clouds,
-      cloud_api_key: "",
-    });
-    setSubscriptionForm({
-      plan: nextProfile.subscription.plan,
-      seats: nextProfile.subscription.seats,
-      billing_cycle: nextProfile.subscription.billing_cycle,
-    });
+    setLastUpdatedAt(new Date().toLocaleTimeString());
+
+    if (syncForms || profile === null) {
+      const nextProfile = await fetchUserProfile();
+      setProfile(nextProfile);
+      setProfileForm({
+        email: nextProfile.email,
+        full_name: nextProfile.full_name,
+        preferred_clouds: nextProfile.preferences.preferred_clouds,
+        cloud_api_key: "",
+      });
+      setSubscriptionForm({
+        plan: nextProfile.subscription.plan,
+        seats: nextProfile.subscription.seats,
+        billing_cycle: nextProfile.subscription.billing_cycle,
+      });
+    }
+  }
+
+  async function runAction(action: string, task: () => Promise<void>) {
+    setPendingAction(action);
+    setError("");
+    setMessage("");
+    try {
+      await task();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Action failed");
+    } finally {
+      setPendingAction(null);
+    }
   }
 
   useEffect(() => {
-    void loadDashboard()
+    void loadDashboard(true)
       .catch((error) => setMessage(error instanceof Error ? error.message : "Unable to load dashboard"))
       .finally(() => setIsLoading(false));
   }, []);
 
+  useEffect(() => {
+    if (isLoading) {
+      return;
+    }
+    const interval = window.setInterval(() => {
+      void loadDashboard().catch(() => {
+        setError("Realtime refresh failed. The dashboard will retry automatically.");
+      });
+    }, 10000);
+    return () => window.clearInterval(interval);
+  }, [isLoading, profile]);
+
   async function handleTriggerScan() {
-    const response = await triggerScan(scanType, target);
-    setMessage(`Queued task: ${response.task_id}`);
-    window.setTimeout(() => {
-      void loadDashboard();
-    }, 1500);
+    if (!canManage) {
+      setError("Your role can view scans but cannot queue new scans.");
+      return;
+    }
+    await runAction("trigger-scan", async () => {
+      const response = await triggerScan(scanType, target);
+      setMessage(`Queued task: ${response.task_id}`);
+      await loadDashboard();
+    });
   }
 
   async function handleCreateAccount() {
-    const created = await createCloudAccount(accountForm);
-    setMessage(`Connected ${created.provider.toUpperCase()} account: ${created.name}`);
-    await loadDashboard();
+    if (!canManage) {
+      setError("Your role cannot connect cloud accounts.");
+      return;
+    }
+    await runAction("connect-account", async () => {
+      const created = await createCloudAccount(accountForm);
+      setMessage(`Connected ${created.provider.toUpperCase()} account: ${created.name}`);
+      setAccountForm({ ...defaultAccountForm, provider: accountForm.provider });
+      await loadDashboard();
+    });
   }
 
   async function handleSyncAccount(id: string) {
-    await syncCloudAccount(id);
-    setMessage("Cloud inventory refreshed");
-    await loadDashboard();
+    if (!canManage) {
+      setError("Your role cannot sync cloud accounts.");
+      return;
+    }
+    await runAction(`sync-${id}`, async () => {
+      await syncCloudAccount(id);
+      setMessage("Cloud inventory refreshed");
+      await loadDashboard();
+    });
   }
 
   async function handleDeleteAccount(id: string) {
-    await deleteCloudAccount(id);
-    setMessage("Cloud account removed");
-    await loadDashboard();
+    if (!canDeleteAccounts) {
+      setError("Only admins can remove cloud accounts.");
+      return;
+    }
+    if (!window.confirm("Remove this cloud account from CloudShield?")) {
+      return;
+    }
+    await runAction(`delete-${id}`, async () => {
+      await deleteCloudAccount(id);
+      setMessage("Cloud account removed");
+      await loadDashboard();
+    });
   }
 
   async function handleSaveProfile() {
-    const nextProfile = await updateUserProfile(profileForm);
-    setProfile(nextProfile);
-    setMessage("Preferences saved");
+    await runAction("save-profile", async () => {
+      const nextProfile = await updateUserProfile(profileForm);
+      setProfile(nextProfile);
+      setProfileForm({
+        email: nextProfile.email,
+        full_name: nextProfile.full_name,
+        preferred_clouds: nextProfile.preferences.preferred_clouds,
+        cloud_api_key: "",
+      });
+      setMessage("Preferences saved");
+      await loadDashboard();
+    });
   }
 
   async function handleSaveSubscription() {
-    const nextProfile = await updateSubscription(subscriptionForm);
-    setProfile(nextProfile);
-    setMessage("Subscription updated");
+    if (!canManage) {
+      setError("Your role cannot update subscriptions.");
+      return;
+    }
+    await runAction("save-subscription", async () => {
+      const nextProfile = await updateSubscription(subscriptionForm);
+      setProfile(nextProfile);
+      setMessage("Subscription updated");
+      await loadDashboard();
+    });
   }
 
   async function handleFindingStatus(id: string, statusValue: string) {
-    await updateFinding(id, {
-      status: statusValue,
-      remediation_state: statusValue === "resolved" ? "completed" : "in_progress",
+    if (!canManage) {
+      setError("Your role cannot update findings.");
+      return;
+    }
+    await runAction(`finding-${id}`, async () => {
+      await updateFinding(id, {
+        status: statusValue,
+        remediation_state: statusValue === "resolved" ? "completed" : "in_progress",
+      });
+      await loadDashboard();
     });
-    await loadDashboard();
+  }
+
+  async function handleRefresh() {
+    await runAction("refresh", async () => {
+      await loadDashboard(true);
+      setMessage("Dashboard refreshed");
+    });
+  }
+
+  async function handleDownloadCsv() {
+    await runAction("download-csv", async () => {
+      await downloadFindingsCsv();
+      setMessage("CSV report downloaded");
+    });
+  }
+
+  async function handleDownloadJson() {
+    await runAction("download-json", async () => {
+      await downloadFindingsJson();
+      setMessage("JSON report downloaded");
+    });
   }
 
   function setPreferredCloud(cloud: string) {
@@ -175,11 +282,11 @@ export default function DashboardPage() {
     setAccountForm({
       ...defaultAccountForm,
       provider,
-      name: provider === "gcp" ? "Google Cloud Production" : "AWS Production",
-      account_id: provider === "gcp" ? "gcp-project-001" : "123456789012",
+      name: "",
+      account_id: "",
       region: provider === "gcp" ? "us-central1" : "us-east-1",
       auth_type: provider === "gcp" ? "api_key" : "access_key",
-      project_id: provider === "gcp" ? "gcp-project-001" : "",
+      project_id: "",
     });
   }
 
@@ -193,6 +300,25 @@ export default function DashboardPage() {
 
   return (
     <main className="mx-auto mt-6 grid w-[min(1100px,92vw)] gap-5 pb-8">
+      <section className="card page-enter flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-sm">
+        <div>
+          <span className="font-semibold text-ink">Live dashboard</span>
+          <span className="ml-2 text-slate-500">
+            {lastUpdatedAt ? `Updated ${lastUpdatedAt}` : "Waiting for first refresh"}
+          </span>
+        </div>
+        <button
+          className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-ink disabled:cursor-not-allowed disabled:opacity-50"
+          disabled={pendingAction !== null}
+          onClick={handleRefresh}
+          type="button"
+        >
+          {pendingAction === "refresh" ? "Refreshing..." : "Refresh"}
+        </button>
+        {message ? <p className="basis-full text-brand-700">{message}</p> : null}
+        {error ? <p className="basis-full text-red-600">{error}</p> : null}
+      </section>
+
       <KpiCards findings={findings} summary={summary} />
 
       <section className="grid gap-4 md:grid-cols-3">
@@ -260,8 +386,13 @@ export default function DashboardPage() {
               </button>
             ))}
           </div>
-          <button className="mt-4 rounded-lg bg-ink px-4 py-2 text-sm font-semibold text-white" onClick={handleSaveProfile}>
-            Save Preferences
+          <button
+            className="mt-4 rounded-lg bg-ink px-4 py-2 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
+            disabled={pendingAction !== null}
+            onClick={handleSaveProfile}
+            type="button"
+          >
+            {pendingAction === "save-profile" ? "Saving..." : "Save Preferences"}
           </button>
         </div>
 
@@ -301,8 +432,13 @@ export default function DashboardPage() {
           <p className="mt-3 text-sm text-slate-500">
             Current: {profile?.subscription.plan} plan, {profile?.subscription.status}
           </p>
-          <button className="mt-4 rounded-lg bg-brand-500 px-4 py-2 text-sm font-semibold text-white" onClick={handleSaveSubscription}>
-            Update Subscription
+          <button
+            className="mt-4 rounded-lg bg-brand-500 px-4 py-2 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
+            disabled={pendingAction !== null}
+            onClick={handleSaveSubscription}
+            type="button"
+          >
+            {pendingAction === "save-subscription" ? "Updating..." : "Update Subscription"}
           </button>
         </div>
       </section>
@@ -347,11 +483,13 @@ export default function DashboardPage() {
                   }
                   placeholder="Project ID"
                 />
-                <input
-                  className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm"
-                  value={accountForm.api_key}
-                  onChange={(event) => setAccountForm({ ...accountForm, api_key: event.target.value })}
-                  placeholder="Google Cloud API key"
+                <textarea
+                  className="min-h-24 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm sm:col-span-2"
+                  value={accountForm.service_account_json}
+                  onChange={(event) =>
+                    setAccountForm({ ...accountForm, service_account_json: event.target.value })
+                  }
+                  placeholder="Paste Google Cloud service account JSON"
                 />
               </>
             ) : (
@@ -366,23 +504,46 @@ export default function DashboardPage() {
                   <option value="access_key">Access Key</option>
                   <option value="role">IAM Role</option>
                 </select>
-                <input
-                  className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm"
-                  value={accountForm.auth_type === "role" ? accountForm.role_arn : accountForm.access_key_id}
-                  onChange={(event) =>
-                    setAccountForm(
-                      accountForm.auth_type === "role"
-                        ? { ...accountForm, role_arn: event.target.value }
-                        : { ...accountForm, access_key_id: event.target.value },
-                    )
-                  }
-                  placeholder={accountForm.auth_type === "role" ? "Role ARN" : "Access key ID"}
-                />
+                {accountForm.auth_type === "role" ? (
+                  <input
+                    className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm"
+                    value={accountForm.role_arn}
+                    onChange={(event) =>
+                      setAccountForm({ ...accountForm, role_arn: event.target.value })
+                    }
+                    placeholder="Role ARN"
+                  />
+                ) : (
+                  <>
+                    <input
+                      className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm"
+                      value={accountForm.access_key_id}
+                      onChange={(event) =>
+                        setAccountForm({ ...accountForm, access_key_id: event.target.value })
+                      }
+                      placeholder="Access key ID"
+                    />
+                    <input
+                      className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm"
+                      type="password"
+                      value={accountForm.secret_access_key}
+                      onChange={(event) =>
+                        setAccountForm({ ...accountForm, secret_access_key: event.target.value })
+                      }
+                      placeholder="Secret access key"
+                    />
+                  </>
+                )}
               </>
             )}
           </div>
-          <button className="mt-3 rounded-lg bg-ink px-4 py-2 text-sm font-semibold text-white" onClick={handleCreateAccount}>
-            Connect Account
+          <button
+            className="mt-3 rounded-lg bg-ink px-4 py-2 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
+            disabled={pendingAction !== null}
+            onClick={handleCreateAccount}
+            type="button"
+          >
+            {pendingAction === "connect-account" ? "Connecting..." : "Connect Account"}
           </button>
         </div>
         <div className="grid gap-2 text-sm">
@@ -405,11 +566,21 @@ export default function DashboardPage() {
                 ))}
               </div>
               <div className="mt-2 flex gap-2">
-                <button className="rounded-md bg-white px-2 py-1 text-xs font-semibold text-ink" onClick={() => handleSyncAccount(account.id)}>
-                  Sync
+                <button
+                  className="rounded-md bg-white px-2 py-1 text-xs font-semibold text-ink disabled:cursor-not-allowed disabled:opacity-50"
+                  disabled={pendingAction !== null}
+                  onClick={() => handleSyncAccount(account.id)}
+                  type="button"
+                >
+                  {pendingAction === `sync-${account.id}` ? "Syncing..." : "Sync"}
                 </button>
-                <button className="rounded-md bg-white px-2 py-1 text-xs font-semibold text-red-600" onClick={() => handleDeleteAccount(account.id)}>
-                  Remove
+                <button
+                  className="rounded-md bg-white px-2 py-1 text-xs font-semibold text-red-600 disabled:cursor-not-allowed disabled:opacity-50"
+                  disabled={pendingAction !== null}
+                  onClick={() => handleDeleteAccount(account.id)}
+                  type="button"
+                >
+                  {pendingAction === `delete-${account.id}` ? "Removing..." : "Remove"}
                 </button>
               </div>
             </div>
@@ -446,14 +617,21 @@ export default function DashboardPage() {
             <h2 className="text-lg font-semibold text-ink">Reports</h2>
           </div>
           <div className="mt-3 flex flex-wrap gap-3">
-            <button className="rounded-lg bg-ink px-4 py-2 text-sm font-semibold text-white" onClick={() => void downloadFindingsCsv()}>
-              CSV Export
+            <button
+              className="rounded-lg bg-ink px-4 py-2 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
+              disabled={pendingAction !== null}
+              onClick={handleDownloadCsv}
+              type="button"
+            >
+              {pendingAction === "download-csv" ? "Downloading..." : "CSV Export"}
             </button>
             <button
-              className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-semibold text-ink"
-              onClick={() => void downloadFindingsJson()}
+              className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-semibold text-ink disabled:cursor-not-allowed disabled:opacity-50"
+              disabled={pendingAction !== null}
+              onClick={handleDownloadJson}
+              type="button"
             >
-              JSON Report
+              {pendingAction === "download-json" ? "Downloading..." : "JSON Report"}
             </button>
           </div>
         </article>
@@ -479,11 +657,15 @@ export default function DashboardPage() {
             value={target}
             onChange={(e) => setTarget(e.target.value)}
           />
-          <button className="rounded-lg bg-ink px-4 py-2 font-semibold text-white" onClick={handleTriggerScan}>
-            Queue Scan
+          <button
+            className="rounded-lg bg-ink px-4 py-2 font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
+            disabled={pendingAction !== null}
+            onClick={handleTriggerScan}
+            type="button"
+          >
+            {pendingAction === "trigger-scan" ? "Queueing..." : "Queue Scan"}
           </button>
         </div>
-        {message ? <p className="mt-3 text-sm text-brand-700">{message}</p> : null}
       </section>
 
       <section className="card page-enter overflow-hidden">
@@ -521,7 +703,11 @@ export default function DashboardPage() {
         </div>
       </section>
 
-      <FindingsTable findings={findings} onStatusChange={handleFindingStatus} />
+      <FindingsTable
+        findings={findings}
+        onStatusChange={handleFindingStatus}
+        pendingFindingId={pendingAction?.startsWith("finding-") ? pendingAction.replace("finding-", "") : null}
+      />
     </main>
   );
 }

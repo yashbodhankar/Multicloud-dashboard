@@ -9,8 +9,8 @@ interface LoginPageProps {
 
 export default function LoginPage({ onLoggedIn }: LoginPageProps) {
   const [mode, setMode] = useState<"login" | "register">("login");
-  const [username, setUsername] = useState("admin");
-  const [password, setPassword] = useState("admin123");
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
   const [registerForm, setRegisterForm] = useState<RegisterRequest>({
     username: "",
     password: "",
@@ -21,26 +21,33 @@ export default function LoginPage({ onLoggedIn }: LoginPageProps) {
     subscription_plan: "starter",
   });
   const [error, setError] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
+    setIsSubmitting(true);
     setError("");
     try {
       const data = await login(username, password);
       onLoggedIn(data.role);
-    } catch {
-      setError("Invalid credentials");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Invalid credentials");
+    } finally {
+      setIsSubmitting(false);
     }
   }
 
   async function handleRegister(event: FormEvent) {
     event.preventDefault();
+    setIsSubmitting(true);
     setError("");
     try {
       const data = await register(registerForm);
       onLoggedIn(data.role);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to create account");
+    } finally {
+      setIsSubmitting(false);
     }
   }
 
@@ -60,20 +67,26 @@ export default function LoginPage({ onLoggedIn }: LoginPageProps) {
         <p className="text-xs font-semibold uppercase tracking-[0.2em] text-brand-700">Secure Access</p>
         <h1 className="mt-2 text-2xl font-bold text-ink">CloudShield Console</h1>
         <p className="mt-2 text-sm text-slate-500">
-          Sign in or create a workspace to connect AWS and Google Cloud.
+          Create a workspace or sign in with your registered account.
         </p>
 
         <div className="mt-6 grid grid-cols-2 rounded-lg bg-slate-100 p-1 text-sm font-semibold">
           <button
             className={`rounded-md px-3 py-2 ${mode === "login" ? "bg-white text-ink shadow-sm" : "text-slate-500"}`}
-            onClick={() => setMode("login")}
+            onClick={() => {
+              setError("");
+              setMode("login");
+            }}
             type="button"
           >
             Sign In
           </button>
           <button
             className={`rounded-md px-3 py-2 ${mode === "register" ? "bg-white text-ink shadow-sm" : "text-slate-500"}`}
-            onClick={() => setMode("register")}
+            onClick={() => {
+              setError("");
+              setMode("register");
+            }}
             type="button"
           >
             New User
@@ -105,9 +118,10 @@ export default function LoginPage({ onLoggedIn }: LoginPageProps) {
 
           <button
             type="submit"
-            className="w-full rounded-xl bg-brand-500 px-4 py-2.5 font-semibold text-white transition hover:bg-brand-700"
+            disabled={isSubmitting}
+            className="w-full rounded-xl bg-brand-500 px-4 py-2.5 font-semibold text-white transition hover:bg-brand-700 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            Sign In
+            {isSubmitting ? "Signing in..." : "Sign In"}
           </button>
           </form>
         ) : (
@@ -201,9 +215,10 @@ export default function LoginPage({ onLoggedIn }: LoginPageProps) {
 
             <button
               type="submit"
-              className="w-full rounded-xl bg-brand-500 px-4 py-2.5 font-semibold text-white transition hover:bg-brand-700"
+              disabled={isSubmitting}
+              className="w-full rounded-xl bg-brand-500 px-4 py-2.5 font-semibold text-white transition hover:bg-brand-700 disabled:cursor-not-allowed disabled:opacity-50"
             >
-              Create Workspace
+              {isSubmitting ? "Creating..." : "Create Workspace"}
             </button>
           </form>
         )}

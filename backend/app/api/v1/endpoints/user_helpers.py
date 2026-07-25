@@ -57,23 +57,3 @@ def profile_from_doc(doc: dict[str, Any]) -> UserProfileResponse:
         ),
         created_at=created_at_value,
     )
-
-
-def demo_profile(username: str, role: str) -> dict[str, Any]:
-    return {
-        "username": username,
-        "email": f"{username}@cloudshield.local",
-        "full_name": username.title(),
-        "role": role,
-        "preferences": {
-            "preferred_clouds": ["aws", "gcp"],
-            "cloud_api_key_masked": None,
-        },
-        "subscription": {
-            "plan": "enterprise" if role == "admin" else "starter",
-            "status": "active",
-            "seats": 3 if role == "admin" else 1,
-            "billing_cycle": "monthly",
-        },
-        "created_at": datetime.now(timezone.utc),
-    }

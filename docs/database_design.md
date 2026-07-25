@@ -1,89 +1,164 @@
-# CloudShield Database Design (MongoDB)
+# CloudShield Database Design
 
-## Design Principles
-- Collections optimized for security event ingestion and dashboard read paths.
-- Immutable event history where applicable.
-- Indexed by tenant/account/source/severity/time for operational triage.
-- Schema validation recommended in production for stricter contracts.
+CloudShield uses MongoDB. The default database name is `cloudshield`.
 
-## Primary Collections
+Host access while Docker Compose is running:
 
-### 1. `findings`
-Represents normalized security findings from scanners and cloud-native services.
+```text
+mongodb://localhost:27018
+```
 
-Document shape:
+Container access:
+
+```text
+mongodb://mongo:27017
+```
+
+## Collections
+
+### `users`
+
+Stores registered profiles, preferences, and subscription state.
+
 ```json
 {
-  "_id": "ObjectId",
-  "id": "uuid",
-  "cloud_provider": "aws|azure|gcp|onprem",
-  "account_id": "string",
-  "severity": "critical|high|medium|low|info",
-  "title": "string",
-  "description": "string",
-  "source": "security_hub|s3|trufflehog|zap|custom",
-  "status": "open|acknowledged|resolved|suppressed",
-  "metadata": { "key": "value" },
+  "username": "admin",
+  "email": "admin@cloudshield.local",
+  "full_name": "Admin",
+  "role": "admin",
+  "password_hash": "pbkdf2_sha256$...",
+  "preferences": {
+    "preferred_clouds": ["aws", "gcp"],
+    "cloud_api_key_masked": "abcd****wxyz"
+  },
+  "subscription": {
+    "plan": "enterprise",
+    "status": "active",
+    "seats": 3,
+    "billing_cycle": "monthly"
+  },
   "created_at": "ISODate",
   "updated_at": "ISODate"
 }
 ```
 
-Indexes:
-- `{ id: 1 }` unique
-- `{ account_id: 1, created_at: -1 }`
-- `{ severity: 1, status: 1, created_at: -1 }`
-- `{ source: 1, created_at: -1 }`
+Recommended indexes:
 
-### 2. `scan_jobs`
-Tracks requested and executed scan jobs.
+```javascript
+db.users.createIndex({ username: 1 }, { unique: true })
+db.users.createIndex({ role: 1 })
+```
 
-Document shape:
+### `cloud_accounts`
+
+Stores connected AWS and Google Cloud accounts with masked credential identifiers and summarized inventory.
+
 ```json
 {
-  "_id": "ObjectId",
-  "task_id": "celery_task_id",
-  "scan_type": "aws_security_hub|s3|trufflehog|zap",
-  "target": "string",
-  "requested_by": "user_id",
-  "status": "queued|running|success|failed",
+  "id": "uuid",
+  "name": "AWS Production",
+  "provider": "aws",
+  "account_id": "123456789012",
+  "auth_type": "access_key",
+  "region": "us-east-1",
+  "access_key_id_masked": "AKIA****DEMO",
+  "api_key_masked": null,
+  "role_arn": null,
+  "project_id": null,
+  "validation_status": "ready",
+  "inventory_status": "synced",
+  "resources": [
+    {
+      "id": "123456789012-s3",
+      "type": "storage",
+      "name": "S3 buckets",
+      "count": 18,
+      "status": "review_public_access"
+    }
+  ],
+  "service_counts": {
+    "compute": 12,
+    "storage": 18,
+    "identity": 64
+  },
+  "estimated_monthly_cost": 2450,
+  "last_synced_at": "ISODate",
+  "created_by": "admin",
+  "created_at": "ISODate"
+}
+```
+
+Recommended indexes:
+
+```javascript
+db.cloud_accounts.createIndex({ id: 1 }, { unique: true })
+db.cloud_accounts.createIndex({ provider: 1, account_id: 1 })
+db.cloud_accounts.createIndex({ created_by: 1, created_at: -1 })
+```
+
+### `findings`
+
+Stores normalized security findings from cloud scanners.
+
+```json
+{
+  "id": "uuid",
+  "cloud_provider": "aws",
+  "account_id": "123456789012",
+  "severity": "critical",
+  "title": "S3 bucket allows public access",
+  "description": "A production storage bucket should be reviewed.",
+  "source": "s3",
+  "resource": "prod-customer-exports",
+  "category": "storage_security",
+  "recommendation": "Block public access and review bucket policy.",
+  "compliance_mapping": ["CIS AWS Foundations 2.1.1", "PCI DSS 3.4"],
+  "status": "open",
+  "remediation_state": "not_started",
+  "risk_score": 10,
+  "metadata": {},
+  "created_at": "ISODate"
+}
+```
+
+Recommended indexes:
+
+```javascript
+db.findings.createIndex({ id: 1 }, { unique: true })
+db.findings.createIndex({ account_id: 1, created_at: -1 })
+db.findings.createIndex({ severity: 1, status: 1, created_at: -1 })
+db.findings.createIndex({ cloud_provider: 1, source: 1 })
+```
+
+### `scan_runs`
+
+Stores dashboard scan history.
+
+```json
+{
+  "id": "uuid",
+  "scan_type": "gcp_security",
+  "target": "cloudshield-prod",
+  "requested_by": "admin",
+  "status": "completed",
+  "finding_count": 1,
   "started_at": "ISODate",
   "finished_at": "ISODate",
-  "error": "string|null",
-  "summary": { "key": "value" }
+  "metadata": {
+    "execution_mode": "celery"
+  }
 }
 ```
 
-Indexes:
-- `{ task_id: 1 }` unique
-- `{ status: 1, started_at: -1 }`
-- `{ scan_type: 1, started_at: -1 }`
+Recommended indexes:
 
-### 3. `users` (if local auth is retained)
-For enterprise deployment, this should be replaced by external IdP claims mapping.
-
-Document shape:
-```json
-{
-  "_id": "ObjectId",
-  "username": "string",
-  "password_hash": "string",
-  "role": "admin|analyst|viewer",
-  "is_active": true,
-  "last_login_at": "ISODate"
-}
+```javascript
+db.scan_runs.createIndex({ id: 1 }, { unique: true })
+db.scan_runs.createIndex({ status: 1, started_at: -1 })
+db.scan_runs.createIndex({ requested_by: 1, started_at: -1 })
 ```
 
-Indexes:
-- `{ username: 1 }` unique
-- `{ role: 1, is_active: 1 }`
+## Data Policy
 
-## Data Lifecycle
-- Findings retention policy should be configurable by compliance profile.
-- Archived findings can be moved to cold storage collection or data lake.
-- TTL indexes are suitable for ephemeral scan logs, not for compliance evidence.
-
-## Consistency and Performance
-- Use idempotency keys for scanner ingestion to avoid duplicates.
-- Keep finding documents denormalized for dashboard speed.
-- For high throughput, write ingestion to queue first and batch persistence.
+CloudShield does not seed dummy cloud accounts, findings, or scan runs.
+Dashboard data appears only after a registered user connects real cloud credentials or creates findings manually.

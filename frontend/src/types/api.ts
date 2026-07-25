@@ -71,6 +71,7 @@ export interface CloudAccountCreate {
   access_key_id?: string;
   secret_access_key?: string;
   api_key?: string;
+  service_account_json?: string;
   role_arn?: string;
   project_id?: string;
 }

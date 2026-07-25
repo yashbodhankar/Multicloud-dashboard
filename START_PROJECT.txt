@@ -1,89 +1,130 @@
-How to Start the CloudShield Project
-====================================
+CloudShield Startup Guide
+=========================
 
-1. Open a terminal in the project folder:
+Active project folder:
+D:\Multicloud dashboard
 
-   D:\Multicloud dashboard
+Important:
+- Run the root project, not the nested cloudshield scaffold.
+- Docker Compose uses backend/, frontend/, and infra/ from the root folder.
+- Keep .env private. Never paste real cloud secrets into committed files.
 
-2. Make sure Docker Desktop is installed and running.
 
-3. Create the environment file.
+1. Prerequisites
+================
 
-   If .env does not exist, copy the example file:
+- Docker Desktop installed and running.
+- PowerShell terminal opened in:
 
-   Windows PowerShell:
-   Copy-Item .env.example .env
+  D:\Multicloud dashboard
 
-   Git Bash / Linux / macOS:
-   cp .env.example .env
 
-4. Start the full project with Docker Compose:
+2. Environment File
+===================
 
-   docker compose up --build
+If .env does not exist, create it from the example:
 
-5. Wait until the containers finish building and start running.
+Windows PowerShell:
+Copy-Item .env.example .env
 
-6. Open the project in your browser:
+Git Bash / Linux / macOS:
+cp .env.example .env
 
-   Frontend:
-   http://localhost:3000
 
-   Backend API:
-   http://localhost:8000/api/v1
+3. Start The Full Stack
+=======================
 
-   Backend API docs:
-   http://localhost:8000/docs
+Start or rebuild every service:
 
-   Grafana:
-   http://localhost:3001
-
-   Prometheus:
-   http://localhost:9090
-
-7. Optional: load demo fixture data after the services are running.
-
-   Windows PowerShell:
-   .\scripts\seed_demo_data.ps1
-
-   Git Bash / Linux / macOS:
-   ./scripts/seed_demo_data.sh
-
-   This adds demo AWS and Google Cloud accounts, findings, scan history, and
-   an admin profile for the dashboard.
-
-8. To stop the project, press Ctrl + C in the terminal.
-
-   Then run this command if you want to fully stop the containers:
-
-   docker compose down
-
-Useful Commands
-===============
-
-Start project:
-docker compose up --build
-
-Start project in background:
 docker compose up --build -d
 
-Stop project:
-docker compose down
+Check running services:
 
-View running containers:
 docker compose ps
 
-View logs:
-docker compose logs -f
+Expected services:
+- nginx
+- api
+- worker
+- beat
+- frontend
+- mongo
+- redis
+- prometheus
+- grafana
+
+
+4. Open The App
+===============
+
+Frontend:
+http://localhost:3000
+
+Backend API:
+http://localhost:8000/api/v1
+
+Backend API docs:
+http://localhost:8000/docs
+
+Grafana:
+http://localhost:3001
+
+Prometheus:
+http://localhost:9090
+
+
+5. First Login
+==============
+
+Create a new user from the login screen.
+
+The first registered user becomes admin. Later registered users become analysts.
+
+No demo users or seeded dashboard data are enabled.
+
+
+6. Useful Commands
+==================
+
+View service status:
+docker compose ps
+
+Follow API logs:
+docker compose logs -f api
+
+Follow frontend logs:
+docker compose logs -f frontend
 
 Run backend tests:
 pytest backend/tests/unit
 
-Seed demo dashboard data:
-.\scripts\seed_demo_data.ps1
+Build frontend:
+cd frontend
+npm run build
 
-Notes
-=====
+Stop services:
+docker compose down
 
-- Do not commit real passwords, API keys, or cloud credentials.
-- Keep .env private.
-- If a port is already in use, stop the other application using that port or change the port in docker-compose.yml.
+Stop services and remove volumes:
+docker compose down -v
+
+
+7. Troubleshooting
+==================
+
+If frontend loads but API calls fail:
+- Confirm API is up: docker compose ps
+- Open API docs: http://localhost:8000/docs
+- Check logs: docker compose logs -f api
+
+If dashboard data does not appear:
+- Create a real user.
+- Connect a real AWS or Google Cloud account.
+- Confirm the cloud credentials have read permissions.
+- Refresh the frontend.
+
+If Docker warns that "version" is obsolete:
+- The compose file has been updated to omit the old version field.
+
+If ports are already used:
+- Stop the other application using that port, or change ports in docker-compose.yml.

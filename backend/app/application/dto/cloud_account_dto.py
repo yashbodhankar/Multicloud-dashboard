@@ -1,17 +1,27 @@
-from pydantic import BaseModel, Field
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class CloudAccountCreateRequest(BaseModel):
-    name: str
-    provider: str = Field(default="aws")
-    account_id: str
-    auth_type: str = Field(default="access_key")
-    region: str = Field(default="us-east-1")
-    access_key_id: str | None = None
-    secret_access_key: str | None = None
-    api_key: str | None = None
-    role_arn: str | None = None
-    project_id: str | None = None
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    name: str = Field(min_length=2, max_length=100, pattern=r"^[a-zA-Z0-9 ._\-()]+$")
+    provider: Literal["aws", "gcp", "google", "google_cloud"] = "aws"
+    account_id: str = Field(min_length=3, max_length=128, pattern=r"^[a-zA-Z0-9_.:\-/]+$")
+    auth_type: Literal["access_key", "role", "api_key"] = "access_key"
+    region: str = Field(default="us-east-1", min_length=2, max_length=64, pattern=r"^[a-zA-Z0-9-]+$")
+    access_key_id: str | None = Field(default=None, max_length=128)
+    secret_access_key: str | None = Field(default=None, max_length=256)
+    api_key: str | None = Field(default=None, max_length=512)
+    service_account_json: str | None = Field(default=None, max_length=12000)
+    role_arn: str | None = Field(default=None, max_length=256)
+    project_id: str | None = Field(default=None, max_length=128, pattern=r"^[a-zA-Z0-9_.:\-]+$")
+
+    @field_validator("provider")
+    @classmethod
+    def provider_matches_auth(cls, value: str) -> str:
+        return "gcp" if value in {"google", "google_cloud"} else value
 
 
 class CloudAccountResponse(BaseModel):

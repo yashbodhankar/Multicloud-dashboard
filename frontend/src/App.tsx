@@ -31,7 +31,7 @@ export default function App() {
           setToken(null);
         }}
       />
-      <DashboardPage />
+      <DashboardPage role={role} />
     </>
   );
 }

@@ -1,4 +1,6 @@
-from pydantic import BaseModel, Field
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class UserPreferences(BaseModel):
@@ -24,13 +26,34 @@ class UserProfileResponse(BaseModel):
 
 
 class UserProfileUpdateRequest(BaseModel):
-    email: str | None = Field(default=None, min_length=5, max_length=254)
-    full_name: str | None = Field(default=None, min_length=2, max_length=120)
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    email: str | None = Field(
+        default=None,
+        min_length=5,
+        max_length=254,
+        pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$",
+    )
+    full_name: str | None = Field(
+        default=None,
+        min_length=2,
+        max_length=120,
+        pattern=r"^[a-zA-Z0-9 ._'()-]+$",
+    )
     preferred_clouds: list[str] | None = None
     cloud_api_key: str | None = Field(default=None, max_length=512)
 
+    @field_validator("preferred_clouds")
+    @classmethod
+    def validate_preferred_clouds(cls, value: list[str] | None) -> list[str] | None:
+        if value is not None and len(value) > 4:
+            raise ValueError("Too many preferred clouds")
+        return value
+
 
 class SubscriptionUpdateRequest(BaseModel):
-    plan: str = Field(default="starter")
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    plan: Literal["starter", "team", "business", "enterprise"] = "starter"
     seats: int = Field(default=1, ge=1, le=500)
-    billing_cycle: str = Field(default="monthly")
+    billing_cycle: Literal["monthly", "annual"] = "monthly"

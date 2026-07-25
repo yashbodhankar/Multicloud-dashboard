@@ -1,6 +1,5 @@
 import uuid
 from datetime import datetime, timezone
-from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
@@ -10,7 +9,9 @@ from app.application.dto.cloud_account_dto import (
     CloudAccountCreateRequest,
     CloudAccountResponse,
 )
+from app.core.security import encrypt_secret
 from app.infrastructure.db.mongo import get_database
+from app.infrastructure.services.cloud_inventory import CloudInventoryError, sync_cloud_inventory
 
 router = APIRouter()
 
@@ -30,80 +31,30 @@ def _validation_status(payload: CloudAccountCreateRequest) -> str:
     provider = _normalize_provider(payload.provider)
     if provider == "aws" and payload.auth_type == "role" and payload.role_arn:
         return "ready"
-    if provider == "aws" and payload.auth_type == "access_key" and payload.access_key_id:
+    if (
+        provider == "aws"
+        and payload.auth_type == "access_key"
+        and payload.access_key_id
+        and payload.secret_access_key
+    ):
         return "ready"
-    if provider == "gcp" and (payload.api_key or payload.project_id):
+    if provider == "gcp" and payload.project_id and payload.service_account_json:
         return "ready"
     return "needs_credentials"
 
 
-def _build_inventory(payload: CloudAccountCreateRequest) -> dict[str, Any]:
+def _validate_provider_auth(payload: CloudAccountCreateRequest) -> None:
     provider = _normalize_provider(payload.provider)
-    account_id = payload.project_id or payload.account_id
-    now = datetime.now(timezone.utc)
-
-    if provider == "gcp":
-        resources = [
-            {
-                "id": f"{account_id}-compute",
-                "type": "compute",
-                "name": "GCE instances",
-                "count": 8,
-                "status": "healthy",
-            },
-            {
-                "id": f"{account_id}-gcs",
-                "type": "storage",
-                "name": "Cloud Storage buckets",
-                "count": 14,
-                "status": "review_public_access",
-            },
-            {
-                "id": f"{account_id}-iam",
-                "type": "identity",
-                "name": "IAM principals",
-                "count": 42,
-                "status": "synced",
-            },
-        ]
-        return {
-            "inventory_status": "synced",
-            "resources": resources,
-            "service_counts": {"compute": 8, "storage": 14, "identity": 42},
-            "estimated_monthly_cost": 1820.0,
-            "last_synced_at": now,
-        }
-
-    resources = [
-        {
-            "id": f"{account_id}-ec2",
-            "type": "compute",
-            "name": "EC2 instances",
-            "count": 12,
-            "status": "healthy",
-        },
-        {
-            "id": f"{account_id}-s3",
-            "type": "storage",
-            "name": "S3 buckets",
-            "count": 18,
-            "status": "review_public_access",
-        },
-        {
-            "id": f"{account_id}-iam",
-            "type": "identity",
-            "name": "IAM users and roles",
-            "count": 64,
-            "status": "synced",
-        },
-    ]
-    return {
-        "inventory_status": "synced",
-        "resources": resources,
-        "service_counts": {"compute": 12, "storage": 18, "identity": 64},
-        "estimated_monthly_cost": 2450.0,
-        "last_synced_at": now,
-    }
+    if provider == "aws" and payload.auth_type not in {"access_key", "role"}:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="AWS accounts require access_key or role authentication",
+        )
+    if provider == "gcp" and payload.auth_type != "api_key":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Google Cloud accounts require api_key authentication",
+        )
 
 
 def _to_response(doc) -> CloudAccountResponse:
@@ -132,6 +83,15 @@ def _to_response(doc) -> CloudAccountResponse:
     )
 
 
+def _encrypted_credentials(payload: CloudAccountCreateRequest) -> dict[str, str | None]:
+    return {
+        "access_key_id_encrypted": encrypt_secret(payload.access_key_id),
+        "secret_access_key_encrypted": encrypt_secret(payload.secret_access_key),
+        "api_key_encrypted": encrypt_secret(payload.api_key),
+        "service_account_json_encrypted": encrypt_secret(payload.service_account_json),
+    }
+
+
 @router.get("", response_model=list[CloudAccountResponse])
 async def list_cloud_accounts(
     user: CurrentUser = Depends(require_roles("admin", "analyst", "viewer")),
@@ -145,7 +105,13 @@ async def create_cloud_account(
     payload: CloudAccountCreateRequest,
     user: CurrentUser = Depends(require_roles("admin", "analyst")),
 ):
-    inventory = _build_inventory(payload)
+    _validate_provider_auth(payload)
+    if _validation_status(payload) != "ready":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Complete cloud credentials are required before connecting an account",
+        )
+
     doc = {
         "id": str(uuid.uuid4()),
         "name": payload.name,
@@ -155,13 +121,23 @@ async def create_cloud_account(
         "region": payload.region,
         "access_key_id_masked": _mask_access_key(payload.access_key_id),
         "api_key_masked": mask_secret(payload.api_key),
+        **_encrypted_credentials(payload),
         "role_arn": payload.role_arn,
         "project_id": payload.project_id,
         "validation_status": _validation_status(payload),
-        **inventory,
+        "inventory_status": "syncing",
+        "resources": [],
+        "service_counts": {},
+        "estimated_monthly_cost": 0,
+        "last_synced_at": None,
         "created_by": user.user_id,
         "created_at": datetime.now(timezone.utc),
     }
+    try:
+        doc.update(sync_cloud_inventory(doc))
+    except CloudInventoryError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
     await get_database()["cloud_accounts"].insert_one(doc)
     return _to_response(doc)
 
@@ -176,16 +152,21 @@ async def sync_cloud_account(
     if doc is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cloud account not found")
 
-    payload = CloudAccountCreateRequest(
-        name=doc["name"],
-        provider=doc["provider"],
-        account_id=doc["account_id"],
-        auth_type=doc["auth_type"],
-        region=doc["region"],
-        role_arn=doc.get("role_arn"),
-        project_id=doc.get("project_id"),
-    )
-    inventory = _build_inventory(payload)
+    try:
+        inventory = sync_cloud_inventory(doc)
+    except CloudInventoryError as exc:
+        await collection.update_one(
+            {"id": account_id},
+            {
+                "$set": {
+                    "inventory_status": "failed",
+                    "inventory_error": str(exc),
+                    "last_synced_at": datetime.now(timezone.utc),
+                }
+            },
+        )
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
     await collection.update_one({"id": account_id}, {"$set": inventory})
     refreshed = await collection.find_one({"id": account_id})
     return _to_response(refreshed)

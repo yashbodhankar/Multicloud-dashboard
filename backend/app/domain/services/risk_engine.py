@@ -41,7 +41,7 @@ class RiskEngine:
                 remediation_counts.get(finding.remediation_state, 0) + 1
             )
 
-            if finding.status.lower() == "open":
+            if finding.status.lower() in {"open", "in_progress"}:
                 open_findings += 1
                 risk_points += finding.risk_score or self.score_finding(finding)
 
