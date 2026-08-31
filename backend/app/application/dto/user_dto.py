@@ -2,6 +2,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.application.dto.auth_dto import _validate_cloud_api_key
+
 
 class UserPreferences(BaseModel):
     preferred_clouds: list[str] = Field(default_factory=list)
@@ -49,6 +51,11 @@ class UserProfileUpdateRequest(BaseModel):
         if value is not None and len(value) > 4:
             raise ValueError("Too many preferred clouds")
         return value
+
+    @field_validator("cloud_api_key")
+    @classmethod
+    def validate_cloud_api_key(cls, value: str | None) -> str | None:
+        return _validate_cloud_api_key(value)
 
 
 class SubscriptionUpdateRequest(BaseModel):

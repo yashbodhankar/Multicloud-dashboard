@@ -1,6 +1,19 @@
+import re
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+GENERIC_API_KEY_RE = re.compile(r"^[A-Za-z0-9._~+/=\-]{16,512}$")
+
+
+def _validate_cloud_api_key(value: str | None) -> str | None:
+    if value is None:
+        return None
+    if not value.strip():
+        return None
+    if not GENERIC_API_KEY_RE.fullmatch(value):
+        raise ValueError("Cloud API key must be at least 16 characters and contain no whitespace")
+    return value
 
 
 class LoginRequest(BaseModel):
@@ -33,3 +46,8 @@ class RegisterRequest(BaseModel):
         if len(value) > 4:
             raise ValueError("Too many preferred clouds")
         return value
+
+    @field_validator("cloud_api_key")
+    @classmethod
+    def validate_cloud_api_key(cls, value: str | None) -> str | None:
+        return _validate_cloud_api_key(value)

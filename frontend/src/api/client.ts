@@ -28,7 +28,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
         message = parsed.detail
           .map((item) => {
             if (typeof item === "object" && item && "msg" in item) {
-              return String((item as { msg: unknown }).msg);
+              const detail = item as { loc?: unknown; msg: unknown };
+              const loc = Array.isArray(detail.loc)
+                ? detail.loc.filter((part) => part !== "body").join(".")
+                : "";
+              return loc ? `${loc}: ${String(detail.msg)}` : String(detail.msg);
             }
             return String(item);
           })

@@ -3,16 +3,38 @@ from datetime import datetime, timezone
 from typing import Any
 
 import boto3
+from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
+from google.auth.exceptions import GoogleAuthError
+from google.auth.transport.requests import Request
 from google.oauth2 import service_account
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 
 from app.core.security import decrypt_secret
 
+AWS_CLIENT_CONFIG = Config(
+    connect_timeout=5,
+    read_timeout=10,
+    retries={"max_attempts": 2, "mode": "standard"},
+)
+
 
 class CloudInventoryError(RuntimeError):
     pass
+
+
+def _aws_client(session: boto3.Session, service_name: str):
+    return session.client(service_name, config=AWS_CLIENT_CONFIG)
+
+
+def _client_error_message(provider: str, action: str, exc: Exception) -> str:
+    if isinstance(exc, ClientError):
+        error = exc.response.get("Error", {})
+        code = error.get("Code", "ClientError")
+        message = error.get("Message", str(exc))
+        return f"{provider} {action} failed ({code}): {message}"
+    return f"{provider} {action} failed: {exc}"
 
 
 def _aws_session(doc: dict[str, Any]) -> boto3.Session:
@@ -35,7 +57,7 @@ def _aws_session(doc: dict[str, Any]) -> boto3.Session:
         if not role_arn:
             raise CloudInventoryError("AWS role ARN is required")
         base_session = boto3.Session(region_name=region)
-        sts = base_session.client("sts")
+        sts = _aws_client(base_session, "sts")
         assumed = sts.assume_role(
             RoleArn=role_arn,
             RoleSessionName="CloudShieldInventory",
@@ -52,7 +74,7 @@ def _aws_session(doc: dict[str, Any]) -> boto3.Session:
 
 
 def _count_aws_ec2_instances(session: boto3.Session) -> int:
-    ec2 = session.client("ec2")
+    ec2 = _aws_client(session, "ec2")
     count = 0
     for page in ec2.get_paginator("describe_instances").paginate():
         for reservation in page.get("Reservations", []):
@@ -61,12 +83,12 @@ def _count_aws_ec2_instances(session: boto3.Session) -> int:
 
 
 def _count_aws_s3_buckets(session: boto3.Session) -> int:
-    s3 = session.client("s3")
+    s3 = _aws_client(session, "s3")
     return len(s3.list_buckets().get("Buckets", []))
 
 
 def _count_aws_identity_resources(session: boto3.Session) -> int:
-    iam = session.client("iam")
+    iam = _aws_client(session, "iam")
     users = sum(len(page.get("Users", [])) for page in iam.get_paginator("list_users").paginate())
     roles = sum(len(page.get("Roles", [])) for page in iam.get_paginator("list_roles").paginate())
     return users + roles
@@ -75,14 +97,14 @@ def _count_aws_identity_resources(session: boto3.Session) -> int:
 def sync_aws_inventory(doc: dict[str, Any]) -> dict[str, Any]:
     try:
         session = _aws_session(doc)
-        sts = session.client("sts")
+        sts = _aws_client(session, "sts")
         identity = sts.get_caller_identity()
         account_id = identity.get("Account", doc["account_id"])
         compute_count = _count_aws_ec2_instances(session)
         storage_count = _count_aws_s3_buckets(session)
         identity_count = _count_aws_identity_resources(session)
     except (BotoCoreError, ClientError) as exc:
-        raise CloudInventoryError(f"AWS inventory sync failed: {exc}") from exc
+        raise CloudInventoryError(_client_error_message("AWS", "inventory sync", exc)) from exc
 
     resources = [
         {
@@ -135,6 +157,51 @@ def _gcp_credentials(doc: dict[str, Any]):
         info,
         scopes=["https://www.googleapis.com/auth/cloud-platform.read-only"],
     )
+
+
+def validate_cloud_credentials(doc: dict[str, Any]) -> dict[str, Any]:
+    provider = doc.get("provider")
+    if provider == "aws":
+        try:
+            session = _aws_session(doc)
+            identity = _aws_client(session, "sts").get_caller_identity()
+        except (BotoCoreError, ClientError) as exc:
+            raise CloudInventoryError(_client_error_message("AWS", "credential validation", exc)) from exc
+
+        account_id = identity.get("Account")
+        requested_account_id = doc.get("account_id")
+        if account_id and requested_account_id and account_id != requested_account_id:
+            raise CloudInventoryError(
+                f"AWS credentials belong to account {account_id}, not {requested_account_id}"
+            )
+        return {
+            "account_id": account_id or requested_account_id,
+            "validation_status": "validated",
+            "validated_at": datetime.now(timezone.utc),
+            "validation_error": None,
+        }
+
+    if provider == "gcp":
+        project_id = doc.get("project_id") or doc.get("account_id")
+        try:
+            credentials = _gcp_credentials(doc)
+            if credentials.project_id and credentials.project_id != project_id:
+                raise CloudInventoryError(
+                    f"Google Cloud service account belongs to project {credentials.project_id}, not {project_id}"
+                )
+            credentials.refresh(Request())
+        except CloudInventoryError:
+            raise
+        except (GoogleAuthError, ValueError) as exc:
+            raise CloudInventoryError(f"Google Cloud credential validation failed: {exc}") from exc
+
+        return {
+            "validation_status": "validated",
+            "validated_at": datetime.now(timezone.utc),
+            "validation_error": None,
+        }
+
+    raise CloudInventoryError(f"Unsupported cloud provider: {provider}")
 
 
 def _count_gcp_compute_instances(credentials, project_id: str) -> int:

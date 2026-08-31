@@ -47,7 +47,9 @@ export interface CloudAccount {
   role_arn?: string | null;
   project_id?: string | null;
   validation_status: string;
+  validation_error?: string | null;
   inventory_status: string;
+  inventory_error?: string | null;
   resources: Array<{
     id: string;
     type: string;

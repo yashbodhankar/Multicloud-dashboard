@@ -31,19 +31,29 @@ import type {
   UserProfileUpdate,
 } from "../types/api";
 
-const defaultAccountForm: CloudAccountCreate = {
-  name: "",
-  provider: "aws",
-  account_id: "",
-  auth_type: "access_key",
-  region: "",
-  access_key_id: "",
-  secret_access_key: "",
-  api_key: "",
-  service_account_json: "",
-  role_arn: "",
-  project_id: "",
-};
+const AWS_ACCESS_KEY_ID = /^(A3T[A-Z0-9]|AKIA|ASIA)[A-Z0-9]{16}$/;
+const AWS_SECRET_ACCESS_KEY = /^[A-Za-z0-9/+=]{40}$/;
+const AWS_ROLE_ARN = /^arn:(aws|aws-us-gov|aws-cn):iam::\d{12}:role\/[A-Za-z0-9+=,.@_\-/]+$/;
+const CLOUD_API_KEY = /^[A-Za-z0-9._~+/=\-]{16,512}$/;
+const GCP_PROJECT_ID = /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/;
+
+function createDefaultAccountForm(provider = "aws"): CloudAccountCreate {
+  return {
+    name: "",
+    provider,
+    account_id: "",
+    auth_type: provider === "gcp" ? "service_account" : "access_key",
+    region: provider === "gcp" ? "us-central1" : "us-east-1",
+    access_key_id: "",
+    secret_access_key: "",
+    api_key: "",
+    service_account_json: "",
+    role_arn: "",
+    project_id: "",
+  };
+}
+
+const defaultAccountForm: CloudAccountCreate = createDefaultAccountForm();
 
 const defaultProfileForm: UserProfileUpdate = {
   email: "",
@@ -51,6 +61,101 @@ const defaultProfileForm: UserProfileUpdate = {
   preferred_clouds: ["aws"],
   cloud_api_key: "",
 };
+
+function clean(value: string | undefined): string {
+  return value?.trim() ?? "";
+}
+
+function validateCloudAccountForm(form: CloudAccountCreate): string | null {
+  if (clean(form.name).length < 2) {
+    return "Enter a cloud account name.";
+  }
+  if (form.provider === "aws") {
+    if (!/^\d{12}$/.test(clean(form.account_id))) {
+      return "AWS account ID must be exactly 12 digits.";
+    }
+    if (form.auth_type === "role") {
+      return AWS_ROLE_ARN.test(clean(form.role_arn)) ? null : "Enter a valid AWS IAM role ARN.";
+    }
+    if (!AWS_ACCESS_KEY_ID.test(clean(form.access_key_id))) {
+      return "AWS access key ID must be a 20-character AKIA or ASIA key.";
+    }
+    if (!AWS_SECRET_ACCESS_KEY.test(clean(form.secret_access_key))) {
+      return "AWS secret access key must be 40 characters and contain no spaces.";
+    }
+    return null;
+  }
+
+  const projectId = clean(form.project_id);
+  if (!GCP_PROJECT_ID.test(projectId)) {
+    return "Google Cloud project ID must be 6-30 lowercase letters, numbers, or hyphens.";
+  }
+  try {
+    const key = JSON.parse(clean(form.service_account_json)) as {
+      type?: string;
+      project_id?: string;
+      private_key?: string;
+      client_email?: string;
+      token_uri?: string;
+    };
+    if (
+      key.type !== "service_account" ||
+      key.project_id !== projectId ||
+      !key.private_key?.includes("BEGIN PRIVATE KEY") ||
+      !key.client_email?.endsWith(".gserviceaccount.com") ||
+      !key.token_uri
+    ) {
+      return "Paste a valid Google Cloud service account JSON key for the selected project.";
+    }
+  } catch {
+    return "Google Cloud service account key must be valid JSON.";
+  }
+  return null;
+}
+
+function normalizeCloudAccountPayload(form: CloudAccountCreate): CloudAccountCreate {
+  if (form.provider === "gcp") {
+    const projectId = clean(form.project_id);
+    return {
+      name: clean(form.name),
+      provider: "gcp",
+      account_id: clean(form.account_id) || projectId,
+      auth_type: "service_account",
+      region: clean(form.region) || "us-central1",
+      project_id: projectId,
+      service_account_json: clean(form.service_account_json),
+    };
+  }
+
+  const base = {
+    name: clean(form.name),
+    provider: "aws",
+    account_id: clean(form.account_id),
+    auth_type: form.auth_type,
+    region: clean(form.region) || "us-east-1",
+  };
+  if (form.auth_type === "role") {
+    return { ...base, role_arn: clean(form.role_arn) };
+  }
+  return {
+    ...base,
+    access_key_id: clean(form.access_key_id),
+    secret_access_key: clean(form.secret_access_key),
+  };
+}
+
+function statusBadgeClass(status: string): string {
+  if (status === "synced" || status === "validated" || status === "ready") {
+    return "bg-emerald-50 text-emerald-700";
+  }
+  if (status === "syncing" || status === "pending") {
+    return "bg-amber-50 text-amber-700";
+  }
+  if (status === "failed") {
+    return "bg-red-50 text-red-700";
+  }
+  return "bg-slate-100 text-slate-600";
+}
 
 interface DashboardPageProps {
   role: string;
@@ -74,6 +179,7 @@ export default function DashboardPage({ role }: DashboardPageProps) {
   const [target, setTarget] = useState("");
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [connectionStatus, setConnectionStatus] = useState("");
   const [isLoading, setIsLoading] = useState(true);
   const [pendingAction, setPendingAction] = useState<string | null>(null);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
@@ -129,6 +235,12 @@ export default function DashboardPage({ role }: DashboardPageProps) {
     try {
       await task();
     } catch (err) {
+      if (action === "connect-account") {
+        setConnectionStatus("Connection failed. Review the error and update the cloud credentials.");
+      }
+      if (action.startsWith("sync-")) {
+        await loadDashboard().catch(() => undefined);
+      }
       setError(err instanceof Error ? err.message : "Action failed");
     } finally {
       setPendingAction(null);
@@ -170,10 +282,34 @@ export default function DashboardPage({ role }: DashboardPageProps) {
       setError("Your role cannot connect cloud accounts.");
       return;
     }
+    const validationError = validateCloudAccountForm(accountForm);
+    if (validationError) {
+      setError(validationError);
+      setMessage("");
+      setConnectionStatus("Local validation stopped the request before credentials were sent.");
+      return;
+    }
     await runAction("connect-account", async () => {
-      const created = await createCloudAccount(accountForm);
+      const providerLabel = accountForm.provider === "gcp" ? "Google Cloud" : "AWS";
+      setConnectionStatus(`Validating ${providerLabel} credentials with the cloud provider...`);
+      const slowValidationTimer = window.setTimeout(() => {
+        setConnectionStatus(
+          `${providerLabel} is still validating credentials. This can take a little longer on slow networks.`,
+        );
+      }, 8000);
+
+      let created: CloudAccount;
+      try {
+        created = await createCloudAccount(normalizeCloudAccountPayload(accountForm));
+      } finally {
+        window.clearTimeout(slowValidationTimer);
+      }
+      setConnectionStatus(
+        `${providerLabel} credentials validated. Inventory sync is running in the background.`,
+      );
+      setAccounts((current) => [created, ...current.filter((account) => account.id !== created.id)]);
       setMessage(`Connected ${created.provider.toUpperCase()} account: ${created.name}`);
-      setAccountForm({ ...defaultAccountForm, provider: accountForm.provider });
+      setAccountForm(createDefaultAccountForm(accountForm.provider));
       await loadDashboard();
     });
   }
@@ -184,6 +320,11 @@ export default function DashboardPage({ role }: DashboardPageProps) {
       return;
     }
     await runAction(`sync-${id}`, async () => {
+      setAccounts((current) =>
+        current.map((account) =>
+          account.id === id ? { ...account, inventory_status: "syncing", inventory_error: null } : account,
+        ),
+      );
       await syncCloudAccount(id);
       setMessage("Cloud inventory refreshed");
       await loadDashboard();
@@ -206,8 +347,14 @@ export default function DashboardPage({ role }: DashboardPageProps) {
   }
 
   async function handleSaveProfile() {
+    const cloudApiKey = clean(profileForm.cloud_api_key);
+    if (cloudApiKey && !CLOUD_API_KEY.test(cloudApiKey)) {
+      setError("Cloud API key must be at least 16 characters and contain no whitespace.");
+      setMessage("");
+      return;
+    }
     await runAction("save-profile", async () => {
-      const nextProfile = await updateUserProfile(profileForm);
+      const nextProfile = await updateUserProfile({ ...profileForm, cloud_api_key: cloudApiKey });
       setProfile(nextProfile);
       setProfileForm({
         email: nextProfile.email,
@@ -279,15 +426,8 @@ export default function DashboardPage({ role }: DashboardPageProps) {
   }
 
   function handleProviderChange(provider: string) {
-    setAccountForm({
-      ...defaultAccountForm,
-      provider,
-      name: "",
-      account_id: "",
-      region: provider === "gcp" ? "us-central1" : "us-east-1",
-      auth_type: provider === "gcp" ? "api_key" : "access_key",
-      project_id: "",
-    });
+    setAccountForm(createDefaultAccountForm(provider));
+    setConnectionStatus("");
   }
 
   if (isLoading) {
@@ -543,21 +683,48 @@ export default function DashboardPage({ role }: DashboardPageProps) {
             onClick={handleCreateAccount}
             type="button"
           >
-            {pendingAction === "connect-account" ? "Connecting..." : "Connect Account"}
+            {pendingAction === "connect-account" ? "Validating..." : "Connect Account"}
           </button>
+          {connectionStatus ? (
+            <p className="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-600">
+              {connectionStatus}
+            </p>
+          ) : null}
         </div>
         <div className="grid gap-2 text-sm">
           {accounts.slice(0, 5).map((account) => (
             <div key={account.id} className="rounded-lg bg-slate-50 px-3 py-2">
               <div className="flex items-center justify-between gap-3">
                 <span className="font-medium text-slate-700">{account.name}</span>
-                <span className="text-xs font-semibold uppercase text-emerald-700">
+                <span
+                  className={`rounded-md px-2 py-1 text-xs font-semibold uppercase ${statusBadgeClass(
+                    account.inventory_status,
+                  )}`}
+                >
                   {account.inventory_status}
                 </span>
               </div>
               <p className="mt-1 text-xs text-slate-500">
                 {account.provider.toUpperCase()} {account.project_id || account.account_id} | {account.region}
               </p>
+              <div className="mt-2 flex flex-wrap gap-2 text-xs">
+                <span className={`rounded-md px-2 py-1 ${statusBadgeClass(account.validation_status)}`}>
+                  Credentials: {account.validation_status}
+                </span>
+                <span className={`rounded-md px-2 py-1 ${statusBadgeClass(account.inventory_status)}`}>
+                  Inventory: {account.inventory_status}
+                </span>
+              </div>
+              {account.validation_error ? (
+                <p className="mt-2 rounded-md bg-red-50 px-2 py-1 text-xs text-red-700">
+                  Credential error: {account.validation_error}
+                </p>
+              ) : null}
+              {account.inventory_error ? (
+                <p className="mt-2 rounded-md bg-red-50 px-2 py-1 text-xs text-red-700">
+                  Inventory error: {account.inventory_error}
+                </p>
+              ) : null}
               <div className="mt-2 flex flex-wrap gap-2 text-xs text-slate-600">
                 {account.resources.map((resource) => (
                   <span key={resource.id} className="rounded-md bg-white px-2 py-1">

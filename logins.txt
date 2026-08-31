@@ -1,7 +1,0 @@
-Admin
-Email: admin@cloudshield.io
-Password: CloudShieldAdmin123!
-
-Demo user
-Email: user@cloudshield.io
-Password: CloudShieldUser123!

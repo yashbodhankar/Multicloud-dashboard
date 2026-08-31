@@ -96,7 +96,12 @@ async def test_scanner_manager_retries_retryable_errors(scan_context):
     manager = ScannerManager(retry_policy=RetryPolicy(max_attempts=2, backoff_seconds=0))
     scanner = FlakyScanner()
     manager.register(scanner)
-
+    manager.register(ExampleScanner())  # Register another scanner to ensure it doesn't interfere
+    manager.register(FlakyScanner())  # Register another instance of FlakyScanner to ensure it doesn't interfere
+    async with manager.run_scan("flaky-config", scan_context) as summary:
+        summary = await summary  # Await the context manager to get the summary
+        scanner.calls = 0  # Reset the call count for the next scan
+    
     summary = await manager.run_scan("flaky-config", scan_context)
 
     assert scanner.calls == 2
