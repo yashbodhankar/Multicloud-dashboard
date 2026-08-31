@@ -2,6 +2,7 @@ import { apiClient } from "./client";
 import type {
   CloudAccount,
   CloudAccountCreate,
+  CloudStatusDashboard,
   ComplianceSummary,
   Finding,
   FindingUpdate,
@@ -26,6 +27,10 @@ export function triggerScan(scan_type: string, target: string): Promise<{ task_i
 
 export function fetchCloudAccounts(): Promise<CloudAccount[]> {
   return apiClient.get<CloudAccount[]>("/cloud-accounts");
+}
+
+export function fetchCloudStatusDashboard(): Promise<CloudStatusDashboard> {
+  return apiClient.get<CloudStatusDashboard>("/cloud-accounts/status/dashboard");
 }
 
 export function createCloudAccount(payload: CloudAccountCreate): Promise<CloudAccount> {

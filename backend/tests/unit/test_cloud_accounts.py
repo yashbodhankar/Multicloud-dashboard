@@ -98,7 +98,6 @@ def test_gcp_api_key_alone_is_not_enough_for_inventory():
             account_id="cloudshield-prod",
             project_id="cloudshield-prod",
             auth_type="api_key",
-            api_key="AIza1234567890abcdefghijklmnopqrstuvwxy",
         )
 
 

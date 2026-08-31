@@ -146,3 +146,30 @@ export interface SubscriptionUpdate {
   seats: number;
   billing_cycle: string;
 }
+
+export interface CloudAccountStatusSummary {
+  id: string;
+  name: string;
+  provider: string;
+  account_id: string;
+  validation_status: string;
+  validation_error?: string | null;
+  inventory_status: string;
+  inventory_error?: string | null;
+  service_counts: Record<string, number>;
+  resource_count: number;
+  last_synced_at?: string | null;
+  is_healthy: boolean;
+  health_message: string;
+}
+
+export interface CloudStatusDashboard {
+  total_accounts: number;
+  healthy_accounts: number;
+  syncing_accounts: number;
+  failed_accounts: number;
+  needs_validation: number;
+  total_resources: number;
+  providers_summary: Record<string, { count: number; healthy: number; resources: number }>;
+  accounts: CloudAccountStatusSummary[];
+}

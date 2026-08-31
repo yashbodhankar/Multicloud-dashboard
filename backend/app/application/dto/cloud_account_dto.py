@@ -163,3 +163,30 @@ class CloudAccountResponse(BaseModel):
     last_synced_at: str | None = None
     created_by: str
     created_at: str
+
+
+class CloudAccountStatusSummary(BaseModel):
+    id: str
+    name: str
+    provider: str
+    account_id: str
+    validation_status: str
+    validation_error: str | None = None
+    inventory_status: str
+    inventory_error: str | None = None
+    service_counts: dict[str, int] = Field(default_factory=dict)
+    resource_count: int = 0
+    last_synced_at: str | None = None
+    is_healthy: bool = True
+    health_message: str = "Operational"
+
+
+class CloudStatusDashboard(BaseModel):
+    total_accounts: int
+    healthy_accounts: int
+    syncing_accounts: int
+    failed_accounts: int
+    needs_validation: int
+    total_resources: int
+    providers_summary: dict[str, dict[str, int]] = Field(default_factory=dict)
+    accounts: list[CloudAccountStatusSummary] = Field(default_factory=list)

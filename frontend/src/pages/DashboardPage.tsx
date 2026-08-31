@@ -17,6 +17,7 @@ import {
   updateSubscription,
   updateUserProfile,
 } from "../api/findings";
+import CloudStatusDashboard from "../components/CloudStatusDashboard";
 import FindingsTable from "../components/FindingsTable";
 import KpiCards from "../components/KpiCards";
 import type {
@@ -460,6 +461,8 @@ export default function DashboardPage({ role }: DashboardPageProps) {
       </section>
 
       <KpiCards findings={findings} summary={summary} />
+
+      <CloudStatusDashboard />
 
       <section className="grid gap-4 md:grid-cols-3">
         <article className="card page-enter p-5">

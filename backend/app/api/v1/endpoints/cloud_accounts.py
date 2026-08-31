@@ -9,6 +9,8 @@ from app.api.v1.endpoints.user_helpers import mask_secret
 from app.application.dto.cloud_account_dto import (
     CloudAccountCreateRequest,
     CloudAccountResponse,
+    CloudAccountStatusSummary,
+    CloudStatusDashboard,
 )
 from app.core.security import encrypt_secret
 from app.infrastructure.db.mongo import get_database
@@ -97,6 +99,114 @@ def _encrypted_credentials(payload: CloudAccountCreateRequest) -> dict[str, str 
         "api_key_encrypted": encrypt_secret(payload.api_key),
         "service_account_json_encrypted": encrypt_secret(payload.service_account_json),
     }
+
+
+def _to_status_summary(doc) -> CloudAccountStatusSummary:
+    """Convert a cloud account document to a status summary."""
+    resources = doc.get("resources", [])
+    resource_count = len(resources)
+    service_counts = doc.get("service_counts", {})
+    
+    validation_status = doc.get("validation_status", "needs_credentials")
+    inventory_status = doc.get("inventory_status", "pending")
+    validation_error = doc.get("validation_error")
+    inventory_error = doc.get("inventory_error")
+    
+    # Determine health status
+    is_healthy = validation_status == "validated" and inventory_status == "synced" and not inventory_error
+    
+    # Create health message
+    if validation_status == "needs_credentials":
+        health_message = "Missing credentials"
+    elif validation_status != "validated":
+        health_message = f"Validation: {validation_status}"
+    elif inventory_status == "syncing":
+        health_message = "Syncing resources..."
+    elif inventory_status == "failed":
+        health_message = f"Sync failed: {inventory_error or 'Unknown error'}"
+    elif is_healthy:
+        health_message = "Operational"
+    else:
+        health_message = f"Status: {inventory_status}"
+    
+    last_synced_at = doc.get("last_synced_at")
+    return CloudAccountStatusSummary(
+        id=doc["id"],
+        name=doc["name"],
+        provider=doc["provider"],
+        account_id=doc["account_id"],
+        validation_status=validation_status,
+        validation_error=validation_error,
+        inventory_status=inventory_status,
+        inventory_error=inventory_error,
+        service_counts=service_counts,
+        resource_count=resource_count,
+        last_synced_at=last_synced_at.astimezone(timezone.utc).isoformat() if last_synced_at else None,
+        is_healthy=is_healthy,
+        health_message=health_message,
+    )
+
+
+@router.get("/status/dashboard", response_model=CloudStatusDashboard)
+async def get_cloud_status_dashboard(
+    user: CurrentUser = Depends(require_roles("admin", "analyst", "viewer")),
+):
+    """Get a dashboard summary of all cloud account statuses."""
+    collection = get_database()["cloud_accounts"]
+    docs = await collection.find().sort("created_at", -1).to_list(100)
+    
+    # Initialize counters
+    total_accounts = len(docs)
+    healthy_accounts = 0
+    syncing_accounts = 0
+    failed_accounts = 0
+    needs_validation = 0
+    total_resources = 0
+    providers_summary: dict[str, dict[str, int]] = {}
+    accounts_summary: list[CloudAccountStatusSummary] = []
+    
+    # Process each account
+    for doc in docs:
+        status_summary = _to_status_summary(doc)
+        accounts_summary.append(status_summary)
+        
+        # Update counters based on status
+        validation_status = doc.get("validation_status", "needs_credentials")
+        inventory_status = doc.get("inventory_status", "pending")
+        
+        if validation_status == "needs_credentials":
+            needs_validation += 1
+        elif status_summary.is_healthy:
+            healthy_accounts += 1
+        elif inventory_status == "syncing":
+            syncing_accounts += 1
+        elif inventory_status == "failed":
+            failed_accounts += 1
+        
+        # Count resources
+        total_resources += status_summary.resource_count
+        
+        # Update provider summary
+        provider = doc.get("provider", "unknown")
+        if provider not in providers_summary:
+            providers_summary[provider] = {"count": 0, "healthy": 0, "resources": 0}
+        
+        providers_summary[provider]["count"] += 1
+        if status_summary.is_healthy:
+            providers_summary[provider]["healthy"] += 1
+        providers_summary[provider]["resources"] += status_summary.resource_count
+    
+    return CloudStatusDashboard(
+        total_accounts=total_accounts,
+        healthy_accounts=healthy_accounts,
+        syncing_accounts=syncing_accounts,
+        failed_accounts=failed_accounts,
+        needs_validation=needs_validation,
+        total_resources=total_resources,
+        providers_summary=providers_summary,
+        accounts=accounts_summary,
+    )
+
 
 
 async def _sync_cloud_inventory_background(account_id: str) -> None:
